@@ -81569,7 +81569,7 @@ MA_PRIVATE ma_bool32 ma_dr_wav_init__internal(ma_dr_wav* pWav, ma_dr_wav_chunk_p
     cursor = 0;
     sequential = (flags & MA_DR_WAV_SEQUENTIAL) != 0;
     isProcessingMetadata = !sequential && ((flags & MA_DR_WAV_WITH_METADATA) != 0);
-    if (isProcessingMetadata && pWav->onTell != NULL && pWav->onSeek != NULL) {
+    if (!sequential && pWav->onTell != NULL && pWav->onSeek != NULL) {
         if (pWav->onSeek(pWav->pUserData, 0, MA_DR_WAV_SEEK_END)) {
             if (pWav->onTell(pWav->pUserData, &fileSize)) {
                 hasKnownFileSize = MA_TRUE;
@@ -81832,6 +81832,16 @@ MA_PRIVATE ma_bool32 ma_dr_wav_init__internal(ma_dr_wav* pWav, ma_dr_wav_chunk_p
                 chunkSize -= 8;
             } else if (pWav->container == ma_dr_wav_container_rf64) {
             }
+            if (hasKnownFileSize && fileSize >= 0) {
+                ma_uint64 bytesRemaining;
+                if (cursor > (ma_uint64)fileSize) {
+                    break;
+                }
+                bytesRemaining = (ma_uint64)fileSize - cursor;
+                if (chunkSize > bytesRemaining || header.paddingSize > bytesRemaining - chunkSize) {
+                    break;  /* Declared chunk size extends past the end of the stream. */
+                }
+            }
             chunkSize += header.paddingSize;
             if (ma_dr_wav__seek_forward(pWav->onSeek, chunkSize, pWav->pUserData) == MA_FALSE) {
                 break;
@@ -81962,6 +81972,16 @@ MA_PRIVATE ma_bool32 ma_dr_wav_init__internal(ma_dr_wav* pWav, ma_dr_wav_chunk_p
             ma_dr_wav__metadata_process_chunk(&metadataParser, &header, ma_dr_wav_metadata_type_all_including_unknown);
             if (ma_dr_wav__seek_from_start(pWav->onSeek, cursor, pWav->pUserData) == MA_FALSE) {
                 break;
+            }
+        }
+        if (hasKnownFileSize && fileSize >= 0) {
+            ma_uint64 bytesRemaining;
+            if (cursor > (ma_uint64)fileSize) {
+                break;
+            }
+            bytesRemaining = (ma_uint64)fileSize - cursor;
+            if (chunkSize > bytesRemaining || header.paddingSize > bytesRemaining - chunkSize) {
+                break;  /* Declared chunk size extends past the end of the stream. */
             }
         }
         chunkSize += header.paddingSize;
