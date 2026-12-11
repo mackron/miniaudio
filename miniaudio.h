@@ -38666,10 +38666,6 @@ OSS Backend
 #include <fcntl.h>
 #include <sys/soundcard.h>
 
-#ifndef SNDCTL_DSP_HALT
-#define SNDCTL_DSP_HALT SNDCTL_DSP_RESET
-#endif
-
 #define MA_OSS_DEFAULT_DEVICE_NAME  "/dev/dsp"
 
 static int ma_open_temp_device__oss(void)
@@ -39072,7 +39068,7 @@ static ma_result ma_device_init_fd__oss(ma_device* pDevice, const ma_device_conf
             ossFragmentSizePower += 1;
         }
 
-        ossFragment = (int)((pConfig->periods << 16) | ossFragmentSizePower);
+        ossFragment = (int)((pDescriptor->periodCount << 16) | ossFragmentSizePower);
         ossResult = ioctl(fd, SNDCTL_DSP_SETFRAGMENT, &ossFragment);
         if (ossResult == -1) {
             close(fd);
@@ -39133,25 +39129,6 @@ static ma_result ma_device_init__oss(ma_device* pDevice, const ma_device_config*
     return MA_SUCCESS;
 }
 
-/*
-Note on Starting and Stopping
-=============================
-In the past I was using SNDCTL_DSP_HALT to stop the device, however this results in issues when
-trying to resume the device again. If we use SNDCTL_DSP_HALT, the next write() or read() will
-fail. Instead what we need to do is just not write or read to and from the device when the
-device is not running.
-
-As a result, both the start and stop functions for OSS are just empty stubs. The starting and
-stopping logic is handled by ma_device_write__oss() and ma_device_read__oss(). These will check
-the device state, and if the device is stopped they will simply not do any kind of processing.
-
-The downside to this technique is that I've noticed a fairly lengthy delay in stopping the
-device, up to a second. This is on a virtual machine, and as such might just be due to the
-virtual drivers, but I'm not fully sure. I am not sure how to work around this problem so for
-the moment that's just how it's going to have to be.
-
-When starting the device, OSS will automatically start it when write() or read() is called.
-*/
 static ma_result ma_device_start__oss(ma_device* pDevice)
 {
     MA_ASSERT(pDevice != NULL);
@@ -39166,8 +39143,14 @@ static ma_result ma_device_stop__oss(ma_device* pDevice)
 {
     MA_ASSERT(pDevice != NULL);
 
-    /* See note above on why this is empty. */
-    (void)pDevice;
+    /* Drain playback before reporting that the device has stopped. SNDCTL_DSP_HALT can cause the next write to fail. */
+    if (pDevice->type == ma_device_type_playback || pDevice->type == ma_device_type_duplex) {
+        if (ioctl(pDevice->oss.fdPlayback, SNDCTL_DSP_SYNC, 0) < 0) {
+            ma_result result = ma_result_from_errno(errno);
+            ma_log_post(ma_device_get_log(pDevice), MA_LOG_LEVEL_ERROR, "[OSS] Failed to drain the playback device.");
+            return result;
+        }
+    }
 
     return MA_SUCCESS;
 }
