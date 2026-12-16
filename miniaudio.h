@@ -20788,6 +20788,7 @@ MA_API ma_uint32 ma_get_format_priority_index(ma_format format) /* Lower = bette
 }
 
 static ma_result ma_device__post_init_setup(ma_device* pDevice, ma_device_type deviceType);
+static ma_result ma_device__stop_locked(ma_device* pDevice);
 
 static ma_bool32 ma_device_descriptor_is_valid(const ma_device_descriptor* pDeviceDescriptor)
 {
@@ -40090,7 +40091,7 @@ static ma_result ma_device_stop_stream__aaudio(ma_device* pDevice, ma_AAudioStre
     return MA_SUCCESS;
 }
 
-static ma_result ma_device_start__aaudio(ma_device* pDevice)
+static ma_result ma_device_start__aaudio_nolock(ma_device* pDevice)
 {
     MA_ASSERT(pDevice != NULL);
 
@@ -40114,7 +40115,23 @@ static ma_result ma_device_start__aaudio(ma_device* pDevice)
     return MA_SUCCESS;
 }
 
-static ma_result ma_device_stop__aaudio(ma_device* pDevice)
+static ma_result ma_device_start__aaudio(ma_device* pDevice)
+{
+    ma_result result;
+
+    MA_ASSERT(pDevice != NULL);
+
+    /* Wait for any rerouting to finish before attempting to start the device. */
+    ma_mutex_lock(&pDevice->aaudio.rerouteLock);
+    {
+        result = ma_device_start__aaudio_nolock(pDevice);
+    }
+    ma_mutex_unlock(&pDevice->aaudio.rerouteLock);
+
+    return result;
+}
+
+static ma_result ma_device_stop__aaudio_nolock(ma_device* pDevice)
 {
     MA_ASSERT(pDevice != NULL);
 
@@ -40132,12 +40149,30 @@ static ma_result ma_device_stop__aaudio(ma_device* pDevice)
         }
     }
 
-    ma_device__on_notification_stopped(pDevice);
-
     return MA_SUCCESS;
 }
 
-static ma_result ma_device_reinit__aaudio(ma_device* pDevice, ma_device_type deviceType)
+static ma_result ma_device_stop__aaudio(ma_device* pDevice)
+{
+    ma_result result;
+
+    MA_ASSERT(pDevice != NULL);
+
+    /* Wait for any rerouting to finish before attempting to stop the device. */
+    ma_mutex_lock(&pDevice->aaudio.rerouteLock);
+    {
+        result = ma_device_stop__aaudio_nolock(pDevice);
+    }
+    ma_mutex_unlock(&pDevice->aaudio.rerouteLock);
+
+    if (result == MA_SUCCESS) {
+        ma_device__on_notification_stopped(pDevice);
+    }
+
+    return result;
+}
+
+static ma_result ma_device_reinit__aaudio(ma_device* pDevice, ma_device_type deviceType, ma_bool32* pStopDevice)
 {
     const ma_int32 maxAttempts = 4; /* Reasonable retry limit. */
 
@@ -40145,6 +40180,9 @@ static ma_result ma_device_reinit__aaudio(ma_device* pDevice, ma_device_type dev
     ma_int32 iAttempt;
 
     MA_ASSERT(pDevice != NULL);
+    MA_ASSERT(pStopDevice != NULL);
+
+    *pStopDevice = MA_FALSE;
 
     /* We got disconnected! Retry a few times, until we find a connected device! */
     iAttempt = 0;
@@ -40232,7 +40270,7 @@ static ma_result ma_device_reinit__aaudio(ma_device* pDevice, ma_device_type dev
         /* If the device is started, start the streams. Maybe make this configurable? */
         if (ma_device_get_state(pDevice) == ma_device_state_started) {
             if (pDevice->aaudio.noAutoStartAfterReroute == MA_FALSE) {
-                result = ma_device_start__aaudio(pDevice);
+                result = ma_device_start__aaudio_nolock(pDevice);
                 if (result != MA_SUCCESS) {
                     if (iAttempt < maxAttempts) {
                         ma_log_postf(ma_device_get_log(pDevice), MA_LOG_LEVEL_INFO, "[AAudio] Failed to start stream after route change, retrying(%d)", iAttempt);
@@ -40241,7 +40279,7 @@ static ma_result ma_device_reinit__aaudio(ma_device* pDevice, ma_device_type dev
                     }
                 }
             } else {
-                ma_device_stop(pDevice); /* Do a full device stop so we set internal state correctly. */
+                *pStopDevice = MA_TRUE; /* Do a full device stop after releasing the reroute lock. */
             }
         }
 
@@ -40418,26 +40456,35 @@ static ma_result ma_job_process__device__aaudio_reroute(ma_job* pJob)
 {
     ma_result result = MA_SUCCESS;
     ma_device* pDevice;
+    ma_bool32 stopDevice;
 
     MA_ASSERT(pJob != NULL);
 
     pDevice = (ma_device*)pJob->data.device.aaudio.reroute.pDevice;
     MA_ASSERT(pDevice != NULL);
 
-    ma_mutex_lock(&pDevice->aaudio.rerouteLock);
+    ma_mutex_lock(&pDevice->startStopLock);
     {
-        /* Here is where we need to reroute the device. To do this we need to uninitialize the stream and reinitialize it. */
-        result = ma_device_reinit__aaudio(pDevice, (ma_device_type)pJob->data.device.aaudio.reroute.deviceType);
+        ma_mutex_lock(&pDevice->aaudio.rerouteLock);
+        {
+            /* Here is where we need to reroute the device. To do this we need to uninitialize the stream and reinitialize it. */
+            result = ma_device_reinit__aaudio(pDevice, (ma_device_type)pJob->data.device.aaudio.reroute.deviceType, &stopDevice);
+        }
+        ma_mutex_unlock(&pDevice->aaudio.rerouteLock);
+
         if (result != MA_SUCCESS) {
             /*
             Getting here means we failed to reroute the device. The best thing I can think of here is to
             just stop the device.
             */
             ma_log_post(ma_device_get_log(pDevice), MA_LOG_LEVEL_ERROR, "[AAudio] Stopping device due to reroute failure.");
-            ma_device_stop(pDevice);
+            stopDevice = MA_TRUE;
+        }
+        if (stopDevice) {
+            ma_device__stop_locked(pDevice);
         }
     }
-    ma_mutex_unlock(&pDevice->aaudio.rerouteLock);
+    ma_mutex_unlock(&pDevice->startStopLock);
 
     /* Must be the last access to pDevice: once the count reaches zero ma_device_uninit() may proceed. */
     ma_atomic_fetch_sub_32(&pDevice->aaudio.pendingReroutes, 1);
@@ -44536,14 +44583,10 @@ MA_API ma_result ma_device_start(ma_device* pDevice)
         return MA_INVALID_OPERATION;    /* Not initialized. */
     }
 
-    if (ma_device_get_state(pDevice) == ma_device_state_started) {
-        return MA_SUCCESS;  /* Already started. */
-    }
-
     ma_mutex_lock(&pDevice->startStopLock);
     {
         /*
-        We need to check again if the device is in a started state because it's possible for one thread to have started the device
+        We need to check if the device is in a started state because it's possible for one thread to have started the device
         while another was waiting on the mutex.
         */
         if (ma_device_get_state(pDevice) == ma_device_state_started) {
@@ -44593,6 +44636,68 @@ MA_API ma_result ma_device_start(ma_device* pDevice)
     return result;
 }
 
+static ma_result ma_device__stop_locked(ma_device* pDevice)
+{
+    ma_result result;
+
+    MA_ASSERT(pDevice != NULL);
+
+    if (ma_device_get_state(pDevice) == ma_device_state_uninitialized) {
+        return MA_INVALID_OPERATION;    /* Not initialized. */
+    }
+
+    if (ma_device_get_state(pDevice) == ma_device_state_stopped) {
+        return MA_SUCCESS;  /* Already stopped. */
+    }
+
+    /* Starting and stopping are wrapped in a mutex which means we can assert that the device is in a started or paused state. */
+    MA_ASSERT(ma_device_get_state(pDevice) == ma_device_state_started);
+
+    ma_device__set_state(pDevice, ma_device_state_stopping);
+
+    /* Asynchronous backends need to be handled differently. */
+    if (ma_context_is_backend_asynchronous(pDevice->pContext)) {
+        /* Asynchronous backends must have a stop operation. */
+        if (pDevice->pContext->callbacks.onDeviceStop != NULL) {
+            result = pDevice->pContext->callbacks.onDeviceStop(pDevice);
+        } else {
+            result = MA_INVALID_OPERATION;
+        }
+
+        ma_device__set_state(pDevice, ma_device_state_stopped);
+    } else {
+        /*
+        Synchronous backends. The stop callback is always called from the worker thread. Do not call the stop callback here. If
+        the backend is implementing its own audio thread loop we'll need to wake it up if required. Note that we need to make
+        sure the state of the device is *not* playing right now, which it shouldn't be since we set it above. This is super
+        important though, so I'm asserting it here as well for extra safety in case we accidentally change something later.
+        */
+        MA_ASSERT(ma_device_get_state(pDevice) != ma_device_state_started);
+
+        if (pDevice->pContext->callbacks.onDeviceDataLoopWakeup != NULL) {
+            pDevice->pContext->callbacks.onDeviceDataLoopWakeup(pDevice);
+        }
+
+        /*
+        We need to wait for the worker thread to become available for work before returning. Note that the worker thread will be
+        the one who puts the device into the stopped state. Don't call ma_device__set_state() here.
+        */
+        ma_event_wait(&pDevice->stopEvent);
+        result = MA_SUCCESS;
+    }
+
+    /*
+    This is a safety measure to ensure the internal buffer has been cleared so any leftover
+    does not get played the next time the device starts. Ideally this should be drained by
+    the backend first.
+    */
+    pDevice->playback.intermediaryBufferLen = 0;
+    pDevice->playback.inputCacheConsumed    = 0;
+    pDevice->playback.inputCacheRemaining   = 0;
+
+    return result;
+}
+
 MA_API ma_result ma_device_stop(ma_device* pDevice)
 {
     ma_result result;
@@ -44611,59 +44716,7 @@ MA_API ma_result ma_device_stop(ma_device* pDevice)
 
     ma_mutex_lock(&pDevice->startStopLock);
     {
-        /*
-        We need to check again if the device is in a stopped state because it's possible for one thread to have stopped the device
-        while another was waiting on the mutex.
-        */
-        if (ma_device_get_state(pDevice) == ma_device_state_stopped) {
-            ma_mutex_unlock(&pDevice->startStopLock);
-            return MA_SUCCESS;  /* Already stopped. */
-        }
-
-        /* Starting and stopping are wrapped in a mutex which means we can assert that the device is in a started or paused state. */
-        MA_ASSERT(ma_device_get_state(pDevice) == ma_device_state_started);
-
-        ma_device__set_state(pDevice, ma_device_state_stopping);
-
-        /* Asynchronous backends need to be handled differently. */
-        if (ma_context_is_backend_asynchronous(pDevice->pContext)) {
-            /* Asynchronous backends must have a stop operation. */
-            if (pDevice->pContext->callbacks.onDeviceStop != NULL) {
-                result = pDevice->pContext->callbacks.onDeviceStop(pDevice);
-            } else {
-                result = MA_INVALID_OPERATION;
-            }
-
-            ma_device__set_state(pDevice, ma_device_state_stopped);
-        } else {
-            /*
-            Synchronous backends. The stop callback is always called from the worker thread. Do not call the stop callback here. If
-            the backend is implementing its own audio thread loop we'll need to wake it up if required. Note that we need to make
-            sure the state of the device is *not* playing right now, which it shouldn't be since we set it above. This is super
-            important though, so I'm asserting it here as well for extra safety in case we accidentally change something later.
-            */
-            MA_ASSERT(ma_device_get_state(pDevice) != ma_device_state_started);
-
-            if (pDevice->pContext->callbacks.onDeviceDataLoopWakeup != NULL) {
-                pDevice->pContext->callbacks.onDeviceDataLoopWakeup(pDevice);
-            }
-
-            /*
-            We need to wait for the worker thread to become available for work before returning. Note that the worker thread will be
-            the one who puts the device into the stopped state. Don't call ma_device__set_state() here.
-            */
-            ma_event_wait(&pDevice->stopEvent);
-            result = MA_SUCCESS;
-        }
-
-        /*
-        This is a safety measure to ensure the internal buffer has been cleared so any leftover
-        does not get played the next time the device starts. Ideally this should be drained by
-        the backend first.
-        */
-        pDevice->playback.intermediaryBufferLen = 0;
-        pDevice->playback.inputCacheConsumed    = 0;
-        pDevice->playback.inputCacheRemaining   = 0;
+        result = ma_device__stop_locked(pDevice);
     }
     ma_mutex_unlock(&pDevice->startStopLock);
 
