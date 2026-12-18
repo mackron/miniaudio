@@ -70813,14 +70813,18 @@ static ma_result ma_resource_manager_data_buffer_node_init_supply_decoded(ma_res
     if (totalFrameCount > 0) {
         /* It's a known length. The data supply is a regular decoded buffer. */
         ma_uint64 dataSizeInBytes;
+        ma_uint32 bytesPerFrame;
         void* pData;
 
-        dataSizeInBytes = totalFrameCount * ma_get_bytes_per_frame(pDecoder->outputFormat, pDecoder->outputChannels);
-        if (dataSizeInBytes > MA_SIZE_MAX) {
+        /* Check for overflow before multiplying. A corrupt file can report a frame count large enough to wrap the size. */
+        bytesPerFrame = ma_get_bytes_per_frame(pDecoder->outputFormat, pDecoder->outputChannels);
+        if (bytesPerFrame > 0 && totalFrameCount > MA_SIZE_MAX / bytesPerFrame) {
             ma_decoder_uninit(pDecoder);
             ma_free(pDecoder, &pResourceManager->config.allocationCallbacks);
             return MA_TOO_BIG;
         }
+
+        dataSizeInBytes = totalFrameCount * bytesPerFrame;
 
         pData = ma_malloc((size_t)dataSizeInBytes, &pResourceManager->config.allocationCallbacks);
         if (pData == NULL) {
