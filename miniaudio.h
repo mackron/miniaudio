@@ -5094,7 +5094,7 @@ typedef struct
 {
     ma_format format;
     ma_uint32 channels;
-    ma_pan_mode mode;
+    ma_pan_mode mode;   /* Can be written by one thread and read by the mixing thread simultaneously. Must be accessed with ma_atomic_load_i32() and ma_atomic_exchange_i32(). */
     float pan;  /* -1..1 where 0 is no pan, -1 is left side, +1 is right side. Defaults to 0. */
 } ma_panner;
 
@@ -51496,7 +51496,7 @@ MA_API ma_result ma_panner_process_pcm_frames(ma_panner* pPanner, void* pFramesO
 
     if (pPanner->channels == 2) {
         /* Stereo case. For now assume channel 0 is left and channel right is 1, but should probably add support for a channel map. */
-        if (pPanner->mode == ma_pan_mode_balance) {
+        if (ma_atomic_load_i32(&pPanner->mode) == ma_pan_mode_balance) {
             ma_stereo_balance_pcm_frames(pFramesOut, pFramesIn, frameCount, pPanner->format, pPanner->pan);
         } else {
             ma_stereo_pan_pcm_frames(pFramesOut, pFramesIn, frameCount, pPanner->format, pPanner->pan);
@@ -51520,7 +51520,7 @@ MA_API void ma_panner_set_mode(ma_panner* pPanner, ma_pan_mode mode)
         return;
     }
 
-    pPanner->mode = mode;
+    ma_atomic_exchange_i32(&pPanner->mode, mode);
 }
 
 MA_API ma_pan_mode ma_panner_get_mode(const ma_panner* pPanner)
@@ -51529,7 +51529,7 @@ MA_API ma_pan_mode ma_panner_get_mode(const ma_panner* pPanner)
         return ma_pan_mode_balance;
     }
 
-    return pPanner->mode;
+    return (ma_pan_mode)ma_atomic_load_i32(&pPanner->mode);
 }
 
 MA_API void ma_panner_set_pan(ma_panner* pPanner, float pan)
