@@ -5095,7 +5095,7 @@ typedef struct
     ma_format format;
     ma_uint32 channels;
     ma_pan_mode mode;
-    float pan;  /* -1..1 where 0 is no pan, -1 is left side, +1 is right side. Defaults to 0. */
+    ma_atomic_float pan;  /* -1..1 where 0 is no pan, -1 is left side, +1 is right side. Defaults to 0. Can be written by one thread and read by the mixing thread simultaneously. */
 } ma_panner;
 
 MA_API ma_result ma_panner_init(const ma_panner_config* pConfig, ma_panner* pPanner);
@@ -51374,7 +51374,7 @@ MA_API ma_result ma_panner_init(const ma_panner_config* pConfig, ma_panner* pPan
     pPanner->format   = pConfig->format;
     pPanner->channels = pConfig->channels;
     pPanner->mode     = pConfig->mode;
-    pPanner->pan      = pConfig->pan;
+    ma_atomic_float_set(&pPanner->pan, pConfig->pan);
 
     return MA_SUCCESS;
 }
@@ -51497,9 +51497,9 @@ MA_API ma_result ma_panner_process_pcm_frames(ma_panner* pPanner, void* pFramesO
     if (pPanner->channels == 2) {
         /* Stereo case. For now assume channel 0 is left and channel right is 1, but should probably add support for a channel map. */
         if (pPanner->mode == ma_pan_mode_balance) {
-            ma_stereo_balance_pcm_frames(pFramesOut, pFramesIn, frameCount, pPanner->format, pPanner->pan);
+            ma_stereo_balance_pcm_frames(pFramesOut, pFramesIn, frameCount, pPanner->format, ma_atomic_float_get(&pPanner->pan));
         } else {
-            ma_stereo_pan_pcm_frames(pFramesOut, pFramesIn, frameCount, pPanner->format, pPanner->pan);
+            ma_stereo_pan_pcm_frames(pFramesOut, pFramesIn, frameCount, pPanner->format, ma_atomic_float_get(&pPanner->pan));
         }
     } else {
         if (pPanner->channels == 1) {
@@ -51538,7 +51538,7 @@ MA_API void ma_panner_set_pan(ma_panner* pPanner, float pan)
         return;
     }
 
-    pPanner->pan = ma_clamp(pan, -1.0f, 1.0f);
+    ma_atomic_float_set(&pPanner->pan, ma_clamp(pan, -1.0f, 1.0f));
 }
 
 MA_API float ma_panner_get_pan(const ma_panner* pPanner)
@@ -51547,7 +51547,7 @@ MA_API float ma_panner_get_pan(const ma_panner* pPanner)
         return 0;
     }
 
-    return pPanner->pan;
+    return ma_atomic_float_get((ma_atomic_float*)&pPanner->pan);
 }
 
 
@@ -77092,7 +77092,7 @@ static void ma_engine_node_process_pcm_frames__general(ma_engine_node* pEngineNo
     isPitchingEnabled        = ma_engine_node_is_pitching_enabled(pEngineNode);
     isFadingEnabled          = pEngineNode->fader.volumeBeg != 1 || pEngineNode->fader.volumeEnd != 1;
     isSpatializationEnabled  = ma_engine_node_is_spatialization_enabled(pEngineNode);
-    isPanningEnabled         = pEngineNode->panner.pan != 0 && channelsOut != 1;
+    isPanningEnabled         = ma_atomic_float_get(&pEngineNode->panner.pan) != 0 && channelsOut != 1;
     isVolumeSmoothingEnabled = pEngineNode->volumeSmoothTimeInPCMFrames > 0;
 
     /* Apply volume changes on the mixing thread so gainer state is not shared with the setter. */
