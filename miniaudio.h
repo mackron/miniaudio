@@ -35853,8 +35853,6 @@ static ma_result ma_device__untrack__coreaudio(ma_device* pDevice)
 
 -(void)handle_route_change:(NSNotification*)pNotification
 {
-    AVAudioSession* pSession = [AVAudioSession sharedInstance];
-
     NSInteger reason = [[[pNotification userInfo] objectForKey:AVAudioSessionRouteChangeReasonKey] integerValue];
     switch (reason)
     {
@@ -35894,8 +35892,6 @@ static ma_result ma_device__untrack__coreaudio(ma_device* pDevice)
             ma_log_postf(ma_device_get_log(m_pDevice), MA_LOG_LEVEL_INFO, "[Core Audio] Route Changed: AVAudioSessionRouteChangeReasonUnknown\n");
         } break;
     }
-
-    ma_log_postf(ma_device_get_log(m_pDevice), MA_LOG_LEVEL_DEBUG, "[Core Audio] Changing Route. inputNumberChannels=%d; outputNumberOfChannels=%d\n", (int)pSession.inputNumberOfChannels, (int)pSession.outputNumberOfChannels);
 
     /* Let the application know about the route change. */
     ma_device__on_notification_rerouted(m_pDevice);
