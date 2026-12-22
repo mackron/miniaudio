@@ -46842,6 +46842,8 @@ static MA_INLINE void ma_pcm_f32_to_s16__sse2(void* dst, const void* src, ma_uin
         __m128 d1;
         __m128 x0;
         __m128 x1;
+        __m128 minVal;
+        __m128 maxVal;
 
         if (ditherMode == ma_dither_mode_none) {
             d0 = _mm_set1_ps(0);
@@ -46879,6 +46881,14 @@ static MA_INLINE void ma_pcm_f32_to_s16__sse2(void* dst, const void* src, ma_uin
 
         x0 = _mm_add_ps(x0, d0);
         x1 = _mm_add_ps(x1, d1);
+
+        /* Zero NaNs, then clamp to [-1, 1] before scaling so cvttps never overflows to 0x80000000. */
+        minVal = _mm_set1_ps(-1.0f);
+        maxVal = _mm_set1_ps( 1.0f);
+        x0 = _mm_and_ps(x0, _mm_cmpeq_ps(x0, x0));
+        x1 = _mm_and_ps(x1, _mm_cmpeq_ps(x1, x1));
+        x0 = _mm_min_ps(_mm_max_ps(x0, minVal), maxVal);
+        x1 = _mm_min_ps(_mm_max_ps(x1, minVal), maxVal);
 
         x0 = _mm_mul_ps(x0, _mm_set1_ps(32767.0f));
         x1 = _mm_mul_ps(x1, _mm_set1_ps(32767.0f));
