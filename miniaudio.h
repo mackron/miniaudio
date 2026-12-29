@@ -59666,6 +59666,11 @@ MA_API ma_result ma_data_source_read_pcm_frames(ma_data_source* pDataSource, voi
         result = ma_data_source_read_pcm_frames_within_range(pCurrentDataSource, pRunningFramesOut, framesRemaining, &framesProcessed);
         totalFramesProcessed += framesProcessed;
 
+        /* Reset the empty-loop counter whenever we make progress. */
+        if (framesProcessed > 0) {
+            emptyLoopCounter = 0;
+        }
+
         /*
         If we encountered an error from the read callback, make sure it's propagated to the caller. The caller may need to know whether or not MA_BUSY is returned which is
         not necessarily considered an error.
@@ -59698,8 +59703,6 @@ MA_API ma_result ma_data_source_read_pcm_frames(ma_data_source* pDataSource, voi
                     if (emptyLoopCounter > 1) {
                         break;  /* Infinite loop detected. Get out. */
                     }
-                } else {
-                    emptyLoopCounter = 0;
                 }
 
                 result = ma_data_source_seek_to_pcm_frame(pCurrentDataSource, pCurrentDataSource->loopBegInFrames);
