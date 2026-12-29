@@ -53376,6 +53376,17 @@ static ma_result ma_linear_resampler_set_rate_internal(ma_linear_resampler* pRes
     lpfSampleRate      = (ma_uint32)(ma_max(pResampler->config.sampleRateIn, pResampler->config.sampleRateOut));
     lpfCutoffFrequency = (   double)(ma_min(pResampler->config.sampleRateIn, pResampler->config.sampleRateOut) * 0.5 * pResampler->config.lpfNyquistFactor);
 
+    /*
+    The cutoff above is the Nyquist frequency of the lower rate, but the filter runs at the higher rate. When the
+    two rates are almost the same, that cutoff sits on the filter's own Nyquist frequency. Rounding the biquad
+    coefficients (f32, and the Q14 coefficients used for s16) then pushes a pole just outside the unit circle and
+    the output grows without bound. 99% of the filter Nyquist is still inside the stable region for every order
+    this resampler can build, including MA_MAX_FILTER_ORDER.
+    */
+    if (lpfCutoffFrequency > (double)lpfSampleRate * 0.5 * 0.99) {
+        lpfCutoffFrequency = (double)lpfSampleRate * 0.5 * 0.99;
+    }
+
     lpfConfig = ma_lpf_config_init(pResampler->config.format, pResampler->config.channels, lpfSampleRate, lpfCutoffFrequency, pResampler->config.lpfOrder);
 
     /*
