@@ -46591,7 +46591,7 @@ static MA_INLINE void ma_pcm_f32_to_u8__reference(void* dst, const void* src, ma
     for (i = 0; i < count; i += 1) {
         float x = src_f32[i];
         x = x + ma_dither_f32(ditherMode, ditherMin, ditherMax);
-        x = ((x < -1) ? -1 : ((x > 1) ? 1 : x));    /* clip */
+        x = ((x >= -1) ? ((x <= 1) ? x : 1) : ((x < -1) ? -1 : 0)); /* clip */
         x = x + 1;                                  /* -1..1 to 0..2 */
         x = x * 127.5f;                             /* 0..2 to 0..255 */
 
@@ -46655,7 +46655,7 @@ static MA_INLINE void ma_pcm_f32_to_s16__reference(void* dst, const void* src, m
     for (i = 0; i < count; i += 1) {
         float x = src_f32[i];
         x = x + ma_dither_f32(ditherMode, ditherMin, ditherMax);
-        x = ((x < -1) ? -1 : ((x > 1) ? 1 : x));    /* clip */
+        x = ((x >= -1) ? ((x <= 1) ? x : 1) : ((x < -1) ? -1 : 0)); /* clip */
 
 #if 0
         /* The accurate way. */
@@ -46706,10 +46706,10 @@ static MA_INLINE void ma_pcm_f32_to_s16__optimized(void* dst, const void* src, m
         x2 = x2 + d2;
         x3 = x3 + d3;
 
-        x0 = ((x0 < -1) ? -1 : ((x0 > 1) ? 1 : x0));
-        x1 = ((x1 < -1) ? -1 : ((x1 > 1) ? 1 : x1));
-        x2 = ((x2 < -1) ? -1 : ((x2 > 1) ? 1 : x2));
-        x3 = ((x3 < -1) ? -1 : ((x3 > 1) ? 1 : x3));
+        x0 = ((x0 >= -1) ? ((x0 <= 1) ? x0 : 1) : ((x0 < -1) ? -1 : 0));
+        x1 = ((x1 >= -1) ? ((x1 <= 1) ? x1 : 1) : ((x1 < -1) ? -1 : 0));
+        x2 = ((x2 >= -1) ? ((x2 <= 1) ? x2 : 1) : ((x2 < -1) ? -1 : 0));
+        x3 = ((x3 >= -1) ? ((x3 <= 1) ? x3 : 1) : ((x3 < -1) ? -1 : 0));
 
         x0 = x0 * 32767.0f;
         x1 = x1 * 32767.0f;
@@ -46728,7 +46728,7 @@ static MA_INLINE void ma_pcm_f32_to_s16__optimized(void* dst, const void* src, m
     for (; i < count; i += 1) {
         float x = src_f32[i];
         x = x + ma_dither_f32(ditherMode, ditherMin, ditherMax);
-        x = ((x < -1) ? -1 : ((x > 1) ? 1 : x));    /* clip */
+        x = ((x >= -1) ? ((x <= 1) ? x : 1) : ((x < -1) ? -1 : 0)); /* clip */
         x = x * 32767.0f;                           /* -1..1 to -32767..32767 */
 
         dst_s16[i] = (ma_int16)x;
@@ -46930,7 +46930,7 @@ static MA_INLINE void ma_pcm_f32_to_s16__neon(void* dst, const void* src, ma_uin
     for (; i < count; i += 1) {
         float x = src_f32[i];
         x = x + ma_dither_f32(ditherMode, ditherMin, ditherMax);
-        x = ((x < -1) ? -1 : ((x > 1) ? 1 : x));    /* clip */
+        x = ((x >= -1) ? ((x <= 1) ? x : 1) : ((x < -1) ? -1 : 0)); /* clip */
         x = x * 32767.0f;                           /* -1..1 to -32767..32767 */
 
         dst_s16[i] = (ma_int16)x;
@@ -46969,7 +46969,7 @@ static MA_INLINE void ma_pcm_f32_to_s24__reference(void* dst, const void* src, m
     for (i = 0; i < count; i += 1) {
         ma_int32 r;
         float x = src_f32[i];
-        x = ((x < -1) ? -1 : ((x > 1) ? 1 : x));    /* clip */
+        x = ((x >= -1) ? ((x <= 1) ? x : 1) : ((x < -1) ? -1 : 0)); /* clip */
 
 #if 0
         /* The accurate way. */
@@ -47037,7 +47037,7 @@ static MA_INLINE void ma_pcm_f32_to_s32__reference(void* dst, const void* src, m
     ma_uint32 i;
     for (i = 0; i < count; i += 1) {
         double x = src_f32[i];
-        x = ((x < -1) ? -1 : ((x > 1) ? 1 : x));    /* clip */
+        x = ((x >= -1) ? ((x <= 1) ? x : 1) : ((x < -1) ? -1 : 0)); /* clip */
 
 #if 0
         /* The accurate way. */
@@ -96240,10 +96240,10 @@ static void ma_dr_mp3_f32_to_s16(ma_int16* dst, const float* src, ma_uint64 samp
         float x1 = src[i+1];
         float x2 = src[i+2];
         float x3 = src[i+3];
-        x0 = ((x0 < -1) ? -1 : ((x0 > 1) ? 1 : x0));
-        x1 = ((x1 < -1) ? -1 : ((x1 > 1) ? 1 : x1));
-        x2 = ((x2 < -1) ? -1 : ((x2 > 1) ? 1 : x2));
-        x3 = ((x3 < -1) ? -1 : ((x3 > 1) ? 1 : x3));
+        x0 = ((x0 >= -1) ? ((x0 <= 1) ? x0 : 1) : ((x0 < -1) ? -1 : 0));
+        x1 = ((x1 >= -1) ? ((x1 <= 1) ? x1 : 1) : ((x1 < -1) ? -1 : 0));
+        x2 = ((x2 >= -1) ? ((x2 <= 1) ? x2 : 1) : ((x2 < -1) ? -1 : 0));
+        x3 = ((x3 >= -1) ? ((x3 <= 1) ? x3 : 1) : ((x3 < -1) ? -1 : 0));
         x0 = x0 * 32767.0f;
         x1 = x1 * 32767.0f;
         x2 = x2 * 32767.0f;
