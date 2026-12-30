@@ -54897,8 +54897,10 @@ static void ma_channel_map_apply_shuffle_table_s24(ma_uint8* pFramesOut, ma_uint
                 pFramesOut[iChannelOut*3 + 2] = pFramesIn[iChannelIn*3 + 2];
             } else {
                 pFramesOut[iChannelOut*3 + 0] = 0;
-            }   pFramesOut[iChannelOut*3 + 1] = 0;
-        }       pFramesOut[iChannelOut*3 + 2] = 0;
+                pFramesOut[iChannelOut*3 + 1] = 0;
+                pFramesOut[iChannelOut*3 + 2] = 0;
+            }
+        }
 
         pFramesOut += channelsOut*3;
         pFramesIn  += channelsIn*3;
