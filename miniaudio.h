@@ -47929,14 +47929,20 @@ MA_API ma_result ma_lpf1_reinit(const ma_lpf1_config* pConfig, ma_lpf1* pLPF)
 
 MA_API ma_result ma_lpf1_clear_cache(ma_lpf1* pLPF)
 {
+    ma_uint32 c;
+
     if (pLPF == NULL) {
         return MA_INVALID_ARGS;
     }
 
     if (pLPF->format == ma_format_f32) {
-        pLPF->a.f32 = 0;
+        for (c = 0; c < pLPF->channels; c += 1) {
+            pLPF->pR1[c].f32 = 0;
+        }
     } else {
-        pLPF->a.s32 = 0;
+        for (c = 0; c < pLPF->channels; c += 1) {
+            pLPF->pR1[c].s32 = 0;
+        }
     }
 
     return MA_SUCCESS;
