@@ -47611,16 +47611,22 @@ MA_API ma_result ma_biquad_reinit(const ma_biquad_config* pConfig, ma_biquad* pB
 
 MA_API ma_result ma_biquad_clear_cache(ma_biquad* pBQ)
 {
+    ma_uint32 c;
+
     if (pBQ == NULL) {
         return MA_INVALID_ARGS;
     }
 
     if (pBQ->format == ma_format_f32) {
-        pBQ->pR1->f32 = 0;
-        pBQ->pR2->f32 = 0;
+        for (c = 0; c < pBQ->channels; c += 1) {
+            pBQ->pR1[c].f32 = 0;
+            pBQ->pR2[c].f32 = 0;
+        }
     } else {
-        pBQ->pR1->s32 = 0;
-        pBQ->pR2->s32 = 0;
+        for (c = 0; c < pBQ->channels; c += 1) {
+            pBQ->pR1[c].s32 = 0;
+            pBQ->pR2[c].s32 = 0;
+        }
     }
 
     return MA_SUCCESS;
