@@ -47670,14 +47670,24 @@ static MA_INLINE void ma_biquad_process_pcm_frame_s16__direct_form_2_transposed(
 
     MA_ASSUME(channels > 0);
     for (c = 0; c < channels; c += 1) {
+        const ma_int64 minS32 = -((ma_int64)2147483647 + 1);
+        const ma_int64 maxS32 =  ((ma_int64)2147483647);
         ma_int32 r1 = pBQ->pR1[c].s32;
         ma_int32 r2 = pBQ->pR2[c].s32;
         ma_int32 x  = pX[c];
+        ma_int64 y64;
+        ma_int64 r164;
+        ma_int64 r264;
         ma_int32 y;
 
-        y  = (b0*x        + r1) >> MA_BIQUAD_FIXED_POINT_SHIFT;
-        r1 = (b1*x - a1*y + r2);
-        r2 = (b2*x - a2*y);
+        /* Use 64-bit intermediates to avoid signed 32-bit overflow when multiplying fixed-point coefficients by PCM samples. */
+        y64  = ((ma_int64)b0 * x + r1) >> MA_BIQUAD_FIXED_POINT_SHIFT;
+        y    = (ma_int32)ma_clamp(y64, minS32, maxS32);
+        r164 = (ma_int64)b1 * x - (ma_int64)a1 * y + r2;
+        r264 = (ma_int64)b2 * x - (ma_int64)a2 * y;
+
+        r1 = (ma_int32)ma_clamp(r164, minS32, maxS32);
+        r2 = (ma_int32)ma_clamp(r264, minS32, maxS32);
 
         pY[c]           = (ma_int16)ma_clamp(y, -32768, 32767);
         pBQ->pR1[c].s32 = r1;
